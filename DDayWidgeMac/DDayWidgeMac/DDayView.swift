@@ -14,7 +14,7 @@ struct DDayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("이번 달 일정 (위젯 표시 선택)")
+                Text("향후 30일 일정 (위젯 표시 선택)")
                     .font(.title2).bold()
                 Spacer()
                 Button("새로고침") { store.loadMonthEvents() }

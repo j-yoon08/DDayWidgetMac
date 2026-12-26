@@ -1,14 +1,14 @@
 # DDayWidgetMac
 
-macOS 캘린더의 이번 달 일정을 선택해 D-Day 위젯으로 표시하는 네이티브 macOS 앱입니다.
+macOS 캘린더에서 오늘부터 30일 이내에 시작하는 예정 일정을 선택해 D-Day 위젯으로 표시하는 네이티브 macOS 앱입니다.
 
 앱에서 표시할 일정을 고르면 선택 결과를 App Group 컨테이너의 JSON 파일로 공유하고, WidgetKit 확장이 이를 읽어 Small·Medium·Large 위젯에 반영합니다.
 
 ## 주요 기능
 
-- EventKit을 이용한 이번 달 캘린더 일정 조회
+- EventKit을 이용한 향후 30일(오늘~+30일) 예정 일정 조회
 - 앱에서 위젯에 표시할 일정 선택 및 해제
-- 일정 날짜에 따른 `D-DAY`, `D-n`, `D+n` 계산
+- 예정 일정 날짜에 따른 `D-DAY`, `D-n` 계산(지난 일정 제외)
 - Small, Medium, Large 위젯 레이아웃
 - 임박한 일정 강조: 3일 이내 빨간색, 7일 이내 주황색
 - App Group과 `selected_events.json`을 이용한 앱·위젯 데이터 공유
@@ -16,7 +16,7 @@ macOS 캘린더의 이번 달 일정을 선택해 D-Day 위젯으로 표시하�
 
 ## 동작 구조
 
-1. `CalendarStore`가 캘린더 접근 권한을 요청하고 이번 달 일정을 불러옵니다.
+1. `CalendarStore`가 캘린더 접근 권한을 요청하고 오늘부터 30일 이내의 예정 일정을 불러옵니다.
 2. 사용자가 `DDayView`에서 위젯에 표시할 일정을 선택합니다.
 3. 선택된 일정이 App Group 컨테이너의 `selected_events.json`에 저장됩니다.
 4. WidgetKit의 `Provider`가 공유 JSON을 읽어 위젯 엔트리를 생성합니다.
@@ -38,6 +38,7 @@ DDayWidgeMac/
 ├── DDayWidgeMac.xcodeproj/
 ├── DDayWidgeMac/
 │   ├── CalendarStore.swift
+│   ├── DDayRules.swift
 │   ├── DDayView.swift
 │   └── DDayWidgeMacApp.swift
 ├── DDayWidgetMacWidget/
@@ -45,7 +46,11 @@ DDayWidgeMac/
 │   ├── DDayWidgetMacWidgetBundle.swift
 │   └── Info.plist
 └── DDayWidgetMacWidgetExtension.entitlements
+Tests/
+└── DDayRulesTests.swift
 ```
+
+`DDayRules.swift`는 앱(`DDayWidgeMac`)과 위젯 확장(`DDayWidgetMacWidgetExtension`) 양쪽 타깃에 모두 포함됩니다.
 
 ## 실행 방법
 

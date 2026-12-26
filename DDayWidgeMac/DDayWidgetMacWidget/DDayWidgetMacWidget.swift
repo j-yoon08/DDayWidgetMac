@@ -2,24 +2,7 @@ import WidgetKit
 import SwiftUI
 import EventKit
 
-struct WidgetEventItem: Codable {
-    let id: String
-    let title: String
-    let date: Date
-    let isSelected: Bool
-
-    var dday: Int {
-        let cal = Calendar.current
-        let start = cal.startOfDay(for: Date())
-        let target = cal.startOfDay(for: date)
-        return cal.dateComponents([.day], from: start, to: target).day ?? 0
-    }
-
-    var ddayText: String {
-        if dday == 0 { return "D-DAY" }
-        return dday > 0 ? "D-\(dday)" : "D+\(-dday)"
-    }
-}
+typealias WidgetEventItem = EventItem
 
 struct DDayEntry: TimelineEntry {
     let date: Date
@@ -53,33 +36,31 @@ struct Provider: TimelineProvider {
     }
 
     private func loadEntry() -> DDayEntry {
-        if let url = sharedJSONURL,
-           let data = try? Data(contentsOf: url),
-           let fileItems = try? JSONDecoder().decode([WidgetEventItem].self, from: data) {
-            let selected = fileItems.filter { $0.isSelected }.sorted { $0.date < $1.date }
-            if !selected.isEmpty { return DDayEntry(date: .now, items: selected) }
-        }
-
-        // fallback: 현재 달 이벤트 직접 조회
-        let store = EKEventStore()
         let now = Date()
         let cal = Calendar.current
-        let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: now)) ?? now
-        let monthEnd = cal.date(byAdding: DateComponents(month: 1, second: -1), to: monthStart) ?? now
-        let predicate = store.predicateForEvents(withStart: monthStart, end: monthEnd, calendars: nil)
-        let fallback = store.events(matching: predicate)
-            .sorted { $0.startDate < $1.startDate }
-            .prefix(10)
-            .map {
-                WidgetEventItem(
-                    id: $0.eventIdentifier,
-                    title: ($0.title?.isEmpty == false ? $0.title! : "(제목 없음)"),
-                    date: $0.startDate,
-                    isSelected: true
-                )
-            }
+        let jsonData = sharedJSONURL.flatMap { try? Data(contentsOf: $0) }
+        let items = DDayRules.resolveWidgetItems(
+            jsonData: jsonData,
+            fallbackEvents: {
+                let store = EKEventStore()
+                let window = DDayRules.rollingDateWindow(from: now, calendar: cal)
+                let predicate = store.predicateForEvents(withStart: window.start, end: window.end, calendars: nil)
+                return store.events(matching: predicate).map {
+                    CalendarEventInput(
+                        eventIdentifier: $0.eventIdentifier,
+                        title: $0.title,
+                        startDate: $0.startDate,
+                        isAllDay: $0.isAllDay,
+                        occurrenceDate: $0.occurrenceDate,
+                        isRecurring: $0.hasRecurrenceRules || $0.isDetached
+                    )
+                }
+            },
+            now: now,
+            calendar: cal
+        )
 
-        return DDayEntry(date: .now, items: fallback)
+        return DDayEntry(date: now, items: items)
     }
 }
 
@@ -143,7 +124,7 @@ struct DDayWidgetMacWidget: Widget {
             DDayWidgetMacWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("캘린더 D-DAY")
-        .description("앱에서 선택한 이번 달 일정을 표시합니다.")
+        .description("앱에서 선택한 향후 30일 일정을 표시합니다.")
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }
@@ -157,7 +138,7 @@ struct DDayWidgetMacLargeWidget: Widget {
             DDayWidgetMacWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("캘린더 D-DAY (Large)")
-        .description("앱에서 선택한 이번 달 일정을 더 많이 표시합니다.")
+        .description("앱에서 선택한 향후 30일 일정을 더 많이 표시합니다.")
         .supportedFamilies([.systemLarge])
         .contentMarginsDisabled()
     }

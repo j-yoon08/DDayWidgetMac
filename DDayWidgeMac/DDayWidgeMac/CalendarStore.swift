@@ -3,30 +3,12 @@ import Combine
 import EventKit
 import WidgetKit
 
-struct EventItem: Identifiable, Codable {
-    let id: String
-    let title: String
-    let date: Date
-    var isSelected: Bool
-
-    var dday: Int {
-        let cal = Calendar.current
-        let start = cal.startOfDay(for: Date())
-        let target = cal.startOfDay(for: date)
-        return cal.dateComponents([.day], from: start, to: target).day ?? 0
-    }
-
-    var ddayText: String {
-        if dday == 0 { return "D-DAY" }
-        return dday > 0 ? "D-\(dday)" : "D+\(-dday)"
-    }
-}
-
 final class CalendarStore: ObservableObject {
     @Published var monthEvents: [EventItem] = []
 
     private let store = EKEventStore()
     private let selectedIDsKey = "widget.selectedEventIDs"
+    private let hasInitializedSelectionKey = "widget.hasInitializedSelection"
     private let appGroup = "group.markwise.DDayWidgeMac"
 
     private var localDefaults: UserDefaults { .standard }
@@ -37,13 +19,28 @@ final class CalendarStore: ObservableObject {
             .appendingPathComponent("selected_events.json")
     }
 
+    private var calendarAuthorization: DDayRules.CalendarAuthorization {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if #available(macOS 14.0, *) {
+            if status == .fullAccess { return .fullAccess }
+            if status == .writeOnly { return .writeOnly }
+            if status == .notDetermined { return .notDetermined }
+            if status == .restricted { return .restricted }
+            return .denied
+        } else {
+            if status == .authorized { return .fullAccess }
+            if status == .notDetermined { return .notDetermined }
+            if status == .restricted { return .restricted }
+            return .denied
+        }
+    }
+
     func requestAccessIfNeeded() {
         if #available(macOS 14.0, *) {
             store.requestFullAccessToEvents { granted, _ in
                 if granted {
                     DispatchQueue.main.async {
                         self.loadMonthEvents()
-                        WidgetCenter.shared.reloadAllTimelines()
                     }
                 }
             }
@@ -52,7 +49,6 @@ final class CalendarStore: ObservableObject {
                 if granted {
                     DispatchQueue.main.async {
                         self.loadMonthEvents()
-                        WidgetCenter.shared.reloadAllTimelines()
                     }
                 }
             }
@@ -62,67 +58,72 @@ final class CalendarStore: ObservableObject {
     func loadMonthEvents() {
         let now = Date()
         let cal = Calendar.current
-        let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: now)) ?? now
-        let monthEnd = cal.date(byAdding: DateComponents(month: 1, second: -1), to: monthStart) ?? now
+        let storedSelectedIDs = Set(localDefaults.stringArray(forKey: selectedIDsKey) ?? [])
+        let hasInitialized = localDefaults.bool(forKey: hasInitializedSelectionKey)
 
-        let predicate = store.predicateForEvents(withStart: monthStart, end: monthEnd, calendars: nil)
-        let events = store.events(matching: predicate)
-            .sorted { $0.startDate < $1.startDate }
-
-        var selectedIDs = Set(localDefaults.stringArray(forKey: selectedIDsKey) ?? [])
-
-        var mapped: [EventItem] = events.map { e in
-            EventItem(
-                id: e.eventIdentifier,
-                title: e.title.isEmpty ? "(제목 없음)" : e.title,
-                date: e.startDate,
-                isSelected: selectedIDs.contains(e.eventIdentifier)
-            )
+        guard let result = DDayRules.loadEvents(
+            authorization: calendarAuthorization,
+            fetchEvents: {
+                let window = DDayRules.rollingDateWindow(from: now, calendar: cal)
+                let predicate = self.store.predicateForEvents(withStart: window.start, end: window.end, calendars: nil)
+                return self.store.events(matching: predicate).map { e in
+                    CalendarEventInput(
+                        eventIdentifier: e.eventIdentifier,
+                        title: e.title,
+                        startDate: e.startDate,
+                        isAllDay: e.isAllDay,
+                        occurrenceDate: e.occurrenceDate,
+                        isRecurring: e.hasRecurrenceRules || e.isDetached
+                    )
+                }
+            },
+            storedSelectedIDs: storedSelectedIDs,
+            hasInitializedSelection: hasInitialized,
+            now: now,
+            calendar: cal
+        ) else {
+            monthEvents = []
+            return
         }
 
-        if selectedIDs.isEmpty {
-            let defaults = mapped.filter { $0.date >= now }.prefix(5).map { $0.id }
-            selectedIDs = Set(defaults)
-            mapped = mapped.map { item in
-                var copy = item
-                copy.isSelected = selectedIDs.contains(item.id)
-                return copy
-            }
-            localDefaults.set(Array(selectedIDs), forKey: selectedIDsKey)
-        }
+        localDefaults.set(Array(result.selectionState.selectedIDs), forKey: selectedIDsKey)
+        localDefaults.set(result.selectionState.hasInitializedSelection, forKey: hasInitializedSelectionKey)
 
-        DispatchQueue.main.async {
-            self.monthEvents = mapped
-            self.persistWidgetPayload()
-        }
-    }
-
-    func toggleSelection(_ item: EventItem) {
-        var selectedIDs = Set(localDefaults.stringArray(forKey: selectedIDsKey) ?? [])
-        if selectedIDs.contains(item.id) {
-            selectedIDs.remove(item.id)
-        } else {
-            selectedIDs.insert(item.id)
-        }
-        localDefaults.set(Array(selectedIDs), forKey: selectedIDsKey)
-
-        monthEvents = monthEvents.map {
-            var copy = $0
-            copy.isSelected = selectedIDs.contains(copy.id)
-            return copy
-        }
-
-        persistWidgetPayload()
+        monthEvents = result.events
+        persistWidgetPayload(for: result, hadInitializedSelection: hasInitialized, now: now, calendar: cal)
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func persistWidgetPayload() {
-        let selected = monthEvents
-            .filter { $0.isSelected }
-            .sorted { $0.date < $1.date }
+    func toggleSelection(_ item: EventItem) {
+        let now = Date()
+        let cal = Calendar.current
+        let storedSelectedIDs = Set(localDefaults.stringArray(forKey: selectedIDsKey) ?? [])
+        let result = DDayRules.toggleSelection(
+            itemID: item.id,
+            events: monthEvents,
+            storedSelectedIDs: storedSelectedIDs
+        )
 
-        guard let url = sharedJSONURL,
-              let data = try? JSONEncoder().encode(selected) else { return }
-        try? data.write(to: url, options: .atomic)
+        localDefaults.set(Array(result.selectionState.selectedIDs), forKey: selectedIDsKey)
+        localDefaults.set(result.selectionState.hasInitializedSelection, forKey: hasInitializedSelectionKey)
+
+        monthEvents = result.events
+
+        persistWidgetPayload(for: result, hadInitializedSelection: true, now: now, calendar: cal)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func persistWidgetPayload(
+        for result: DDayRules.ReconciledEvents,
+        hadInitializedSelection: Bool,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) {
+        guard let url = sharedJSONURL else { return }
+        if let data = DDayRules.encodeWidgetPayload(from: result, now: now, calendar: calendar) {
+            try? data.write(to: url, options: .atomic)
+        } else if hadInitializedSelection {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }

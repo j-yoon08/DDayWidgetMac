@@ -52,11 +52,21 @@
 			);
 			target = CC0774C92F398846000EE140 /* DDayWidgetMacWidgetExtension */;
 		};
+		CC07750A2F3999A0000EE140 /* Exceptions for "DDayWidgeMac" folder in "DDayWidgetMacWidgetExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				DDayRules.swift,
+			);
+			target = CC0774C92F398846000EE140 /* DDayWidgetMacWidgetExtension */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		CC0774BA2F39879B000EE140 /* DDayWidgeMac */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				CC07750A2F3999A0000EE140 /* Exceptions for "DDayWidgeMac" folder in "DDayWidgetMacWidgetExtension" target */,
+			);
 			path = DDayWidgeMac;
 			sourceTree = "<group>";
 		};
